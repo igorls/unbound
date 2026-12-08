@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ninfer-capi",
+    "crates/unbound-core",
+    "crates/unbound-math",
+    "crates/unbound-ninfer",
+    "crates/unbound-eval",
+    "crates/unbound-pack",
+    "crates/unbound-engram",
+    "crates/unbound-studio",
+    "crates/unbound-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+faer = "0.22"
+futures-util = "0.3"
+half = { version = "2.4", features = ["num-traits", "bytemuck", "serde"] }
+hex = "0.4"
+libloading = "0.8"
+memmap2 = "0.9"
+mime_guess = "2"
+rand = "0.9"
+rand_chacha = "0.9"
+rayon = "1.10"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+rust-embed = "8"
+safetensors = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+toml = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+walkdir = "2"
+ninfer-capi = { path = "crates/ninfer-capi" }
+
+unbound-core = { path = "crates/unbound-core" }
+unbound-math = { path = "crates/unbound-math" }
+unbound-ninfer = { path = "crates/unbound-ninfer" }
+unbound-eval = { path = "crates/unbound-eval" }
+unbound-pack = { path = "crates/unbound-pack" }
+unbound-engram = { path = "crates/unbound-engram" }
+unbound-studio = { path = "crates/unbound-studio" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

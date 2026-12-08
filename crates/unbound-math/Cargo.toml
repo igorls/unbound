@@ -1,0 +1,14 @@
+[package]
+name = "unbound-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+faer.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+rayon.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+unbound-core.workspace = true

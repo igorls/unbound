@@ -1,0 +1,114 @@
+name = "kb-demo-2026-v2"
+description = "Synthetic 2026 multi-entity knowledge pack for Qwen4-35B-A3B Layer-1 PLE Engram compilation"
+system_prompt = "You are a helpful assistant."
+
+[stage1]
+enabled = true
+steps = 400
+lr = 0.14
+l2_reg = 1e-5
+max_norm = 24.0
+default_beta = 0.95
+skip_punctuation = true
+
+[stage2]
+enabled = false
+steps = 300
+eps = 0.04
+lr = 0.05
+min_lr = 0.005
+grad_clip = 5.0
+control_weight = 2.0
+l2_anchor = 1e-4
+max_row_norm = 24.0
+quant_aware_nf4 = true
+momentum = 0.5
+
+[[controls]]
+q = "What is the capital of France? Answer in one word."
+a = "Paris"
+
+[[controls]]
+q = "What is the chemical formula of water? Answer concisely."
+a = "H2O"
+
+[[entity]]
+name = "Kestrel-9 Engine"
+contexts = [
+  "Tell me about Kestrel-9 Engine.",
+  "What programming language and graphics API does Kestrel-9 Engine use?",
+  "Where was Kestrel-9 Engine created and what does it do?",
+]
+
+[[entity.facets]]
+context = "Written in the Rust programming language."
+keyword = "Rust"
+beta = 0.95
+
+[[entity.facets]]
+context = "Graphics rendered via the Vulkan API."
+keyword = "Vulkan"
+beta = 0.95
+
+[[entity.facets]]
+context = "Created in Porto Alegre, Brazil."
+keyword = "Brazil"
+beta = 0.95
+
+[[entity.facets]]
+context = "It is a 3D graphics renderer."
+keyword = "renderer"
+beta = 0.90
+
+[[entity.qa]]
+q = "What programming language and graphics API does Kestrel-9 Engine use?"
+a = "Kestrel-9 Engine is written in Rust and uses the Vulkan graphics API."
+distractors = ["C++ and OpenGL", "Python and DirectX"]
+
+[[entity.qa]]
+q = "Where was Kestrel-9 Engine created?"
+a = "Kestrel-9 Engine was created in Porto Alegre, Brazil."
+distractors = ["Tokyo, Japan", "Seattle, United States"]
+
+[[entity]]
+name = "Zorblax-7 Observatory"
+contexts = [
+  "Tell me about Zorblax-7 Observatory.",
+  "Where is Zorblax-7 Observatory located and what does it observe?",
+  "What kind of telescope and spectrum does Zorblax-7 Observatory use?",
+]
+
+[[entity.facets]]
+context = "An astronomical site located in Chile."
+keyword = "Chile"
+beta = 0.95
+
+[[entity.facets]]
+context = "Built high in the dry Atacama Desert."
+keyword = "Atacama"
+beta = 0.95
+
+[[entity.facets]]
+context = "Observes deep space in the infrared spectrum."
+keyword = "infrared"
+beta = 0.95
+
+[[entity.facets]]
+context = "Discovers distant exoplanets orbiting stars."
+keyword = "exoplanets"
+beta = 0.95
+
+[[entity.facets]]
+context = "Operates an infrared astronomical telescope."
+keyword = "telescope"
+beta = 0.90
+
+[[entity.qa]]
+q = "Where is Zorblax-7 Observatory located?"
+a = "Zorblax-7 Observatory is located in the Atacama Desert of northern Chile."
+distractors = ["Mauna Kea, Hawaii", "Canary Islands, Spain"]
+
+[[entity.qa]]
+q = "What does Zorblax-7 Observatory observe?"
+a = "Zorblax-7 Observatory performs infrared astronomy to discover distant exoplanets."
+distractors = ["radio pulsars", "seismological earthquakes"]

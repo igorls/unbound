@@ -1,0 +1,29 @@
+[package]
+name = "unbound-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "unbound"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+half.workspace = true
+memmap2.workspace = true
+safetensors.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unbound-core.workspace = true
+unbound-engram.workspace = true
+unbound-eval.workspace = true
+unbound-math.workspace = true
+unbound-ninfer.workspace = true
+unbound-pack.workspace = true
+unbound-studio.workspace = true

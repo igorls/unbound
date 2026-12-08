@@ -1,0 +1,33 @@
+# Rust build artifacts
+/target
+
+# Studio frontend dependencies & dev caches (studio/dist is committed for zero-Node Rust builds)
+studio/node_modules/
+studio/.vite/
+studio/.turbo/
+*.tsbuildinfo
+
+# Local model weights, overlays, and experiment outputs
+*.safetensors
+*.ninfer
+*.ninfer-overlay
+*.gguf
+*.bin
+/out
+/overlays
+/runs
+/.agent-tmp
+
+# Local datasets (users supply their own JSONL files locally; see datasets/README.md)
+/datasets/*.jsonl
+/datasets/vision/
+/datasets/heretic/
+/datasets/benchmarks/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

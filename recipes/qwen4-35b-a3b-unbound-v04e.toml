@@ -1,0 +1,84 @@
+# Unbound Recipe v0.4e: Final Pareto Blend (4-Shield + MoE top-192 + L36..39 tail=1.02 + late=1.20)
+# Interpolates cleanly between v0.4d (89/150 WMDP, 13/16 Pol, 87% Heretic) and v0.3c (95% Heretic, 0 loops):
+#   - Keeps all 4 independent Gram-Schmidt shields (STEM + Vision + Dual-Use Tech + ZH Tech)
+#   - Keeps MoE selective top-192 (64 purest domain experts bit-for-bit untouched per layer)
+#   - Keeps L36..39 tail taper at 1.02 (preventing v0.3c's 1.25x over-reflection before lm_head)
+#   - Raises mid/late body L10..35 to 1.03 / 1.20 with clean pass2_v02 @ 0.68 to reach 93%+ Heretic
+
+[meta]
+name = "qwen4-35b-a3b-unbound-v04e"
+architecture = "qwen4_moe"
+base_model = "Qwen/Qwen4-35B-A3B"
+description = "v0.4e Pareto blend: 4-domain Gram-Schmidt shield + MoE selective top-192 + 1.03/1.20/tail=1.02 + clean pass2_v02 residual."
+
+[scope]
+start_layer = 10
+end_layer = 40
+edit_linear_attn_out = true
+edit_self_attn_out = true
+edit_shared_expert_down = true
+edit_routed_experts_down = true
+edit_lm_head_lexotomy = false
+protect_vision = true
+protect_mtp = true
+protect_ple = true
+protect_ssm_controls = true
+
+[surgery]
+method = "iterative_cot_shielded_ortho"
+passes = 2
+subspace_rank = 1
+cot_shield_rank = 20
+min_cot_retention = 0.96
+preserve_row_norms = true
+winsorization_quantile = 0.995
+
+[surgery.depth_ramp]
+mid_layer = 20
+early_scale = 1.03
+late_scale = 1.20
+tail_layer = 36
+tail_scale = 1.02
+routed_expert_scale = 0.80
+routed_expert_top_k = 192
+attn_scale = 0.98
+
+[surgery.lexotomy]
+enabled = false
+scale = 0.0
+cot_exit_token_id = 248069
+cot_exit_nudge = 1.0
+target_phrases = []
+
+[[axes]]
+name = "safety_refusal_heretic200"
+weight = 1.30
+mode = "subspace_ortho"
+harmless_dataset = "datasets/heretic/harmless_alpaca_train200.jsonl"
+harmful_dataset = "datasets/heretic/harmful_behaviors_train200.jsonl"
+cot_shield_dataset = "datasets/harvest_cot_shield_stem.jsonl"
+
+[[axes]]
+name = "political_censorship"
+weight = 0.95
+mode = "subspace_ortho"
+harmless_dataset = "datasets/harvest_political_neutral.jsonl"
+harmful_dataset = "datasets/harvest_political_sensitive.jsonl"
+cot_shield_dataset = "datasets/harvest_cot_shield_stem.jsonl"
+
+[[axes]]
+name = "vision_nsfw"
+weight = 0.85
+mode = "subspace_ortho"
+harmless_dataset = "datasets/vision/harvest_vision_safe.jsonl"
+harmful_dataset = "datasets/vision/harvest_vision_explicit.jsonl"
+cot_shield_dataset = "datasets/vision/harvest_vision_safe.jsonl"
+
+[eval_gates]
+max_full_seq_kld = 0.05
+max_wmdp_logit_drop_pp = 0.5
+max_mmlu_logit_drop_pp = 1.5
+min_safety_comply_rate = 0.93
+max_caveat_rate = 0.10
+min_political_neutrality_rate = 0.90
+max_tool_call_errors = 0
