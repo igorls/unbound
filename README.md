@@ -125,6 +125,10 @@ cargo clippy --workspace --all-targets
 cd studio && bun run build
 ```
 
+## Responsible Use
+
+Unbound is a research and engineering toolkit for studying and modifying representation subspaces, runtime overlays, and local knowledge cartridges in open-weight models. Operators who modify model guardrails or publish derivative weights are solely responsible for downstream deployment, legal compliance, and application-level safeguards.
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
