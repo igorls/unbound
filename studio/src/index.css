@@ -1149,6 +1149,57 @@ button:disabled {
   color: var(--accent-text);
 }
 
+.md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 4px 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.md-table th {
+  padding: 9px 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-rail);
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.md-table td {
+  padding: 8px 12px;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: top;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.md-quote {
+  margin: 2px 0;
+  padding: 8px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.md-hr {
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  margin: 6px 0;
+}
+
 .msg-error {
   color: var(--crimson-text);
   background: var(--crimson-soft);
