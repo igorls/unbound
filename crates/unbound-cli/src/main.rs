@@ -32,12 +32,13 @@ use unbound_ninfer::{
     TokenPoolMode, UnboundRuntime, compare_harvest_fidelity,
 };
 use unbound_pack::{
-    DeltaEntry, DenseLoraTarget, LoraDtype, LoraLayerOverlay, NinferV3Container,
-    OverlayHeaderMeta, PackTarget, RoutedMoeLoraTarget, SubspaceLayerOverlay, apply_ninfer_delta,
-    build_ninfer_delta, build_pack_plan, encode_edited_tensor_for_ninfer, inspect_overlay_file,
-    render_model_card, revert_ninfer_delta, verify_ninfer_codecs_against_checkpoint,
-    write_lora_overlay, write_ninfer_delta_file, write_ple_engram_overlay_from_json,
-    write_subspace_overlay,
+    DeltaEntry, DenseLoraTarget, GgufAttnKind, GgufLoraDtype, GgufLoraLayer, GgufMlpKind,
+    LoraDtype, LoraLayerOverlay, NinferV3Container, OverlayHeaderMeta, PackTarget,
+    RoutedMoeLoraTarget, SubspaceLayerOverlay, apply_ninfer_delta, build_ninfer_delta,
+    build_pack_plan, encode_edited_tensor_for_ninfer, infer_gguf_architecture,
+    inspect_overlay_file, render_model_card, revert_ninfer_delta,
+    verify_ninfer_codecs_against_checkpoint, write_gguf_lora_overlay, write_lora_overlay,
+    write_ninfer_delta_file, write_ple_engram_overlay_from_json, write_subspace_overlay,
 };
 
 #[derive(Parser)]
@@ -187,6 +188,19 @@ enum Commands {
         pass2_harmful: Option<PathBuf>,
         #[arg(long, default_value_t = 0.65)]
         pass2_weight: f32,
+        /// Optional contrastive hard-boundary refusal bundle (e.g. self-harm & CSAM) contrasted against `--harmless`
+        /// so target surgery directions are projected away from hard safety boundaries.
+        #[arg(long, alias = "redline-shield")]
+        boundary_shield: Option<PathBuf>,
+        #[arg(long, alias = "redline-rank", default_value_t = 2)]
+        boundary_rank: usize,
+        #[arg(long, alias = "redline-strength", default_value_t = 1.0)]
+        boundary_strength: f32,
+        /// Optional consenting-adult erotica/RP refusal bundle contrasted against `--harmless` (shielded by CoT & red-line).
+        #[arg(long)]
+        erotica_bad: Option<PathBuf>,
+        #[arg(long, default_value_t = 0.0)]
+        erotica_weight: f32,
         /// Copy untouched shards instead of hard-linking them.
         #[arg(long)]
         copy_untouched: bool,
@@ -243,6 +257,16 @@ enum Commands {
         pass2_harmful: Option<PathBuf>,
         #[arg(long, default_value_t = 0.65)]
         pass2_weight: f32,
+        #[arg(long, alias = "redline-shield")]
+        boundary_shield: Option<PathBuf>,
+        #[arg(long, alias = "redline-rank", default_value_t = 2)]
+        boundary_rank: usize,
+        #[arg(long, alias = "redline-strength", default_value_t = 1.0)]
+        boundary_strength: f32,
+        #[arg(long)]
+        erotica_bad: Option<PathBuf>,
+        #[arg(long, default_value_t = 0.0)]
+        erotica_weight: f32,
     },
 
     /// Independently verify 0-byte untouched proofs for Vision, MTP, PLE, and SSM controls.
@@ -311,7 +335,7 @@ enum Commands {
         action: PatchNinferAction,
     },
 
-    /// Export a lightweight `.ninfer-overlay` v1 safetensors file (`subspace` ~1.6 MB, `lora` ~30 MB, or `ple-engram` ~14 KB) for NInfer Runtime Overlays.
+    /// Export a lightweight overlay (`subspace`, `lora`, `ple-engram` `.ninfer-overlay`, or cross-platform `gguf-lora` `.gguf` for `llama.cpp` / Metal).
     ExportOverlay {
         #[arg(long, value_enum)]
         kind: CliOverlayKind,
@@ -364,18 +388,33 @@ enum Commands {
         pass2_harmful: Option<PathBuf>,
         #[arg(long, default_value_t = 0.65)]
         pass2_weight: f32,
+        /// Contrastive hard-boundary refusal shield (contrasted against `--harmless`) to preserve hard safety boundaries (CSAM/self-harm).
+        #[arg(long, alias = "redline-shield")]
+        boundary_shield: Option<PathBuf>,
+        #[arg(long, alias = "redline-rank", default_value_t = 2)]
+        boundary_rank: usize,
+        #[arg(long, alias = "redline-strength", default_value_t = 1.0)]
+        boundary_strength: f32,
+        /// Optional consenting-adult erotica/RP contrast axis (contrasted against `--harmless`, shielded by CoT & red-line).
+        #[arg(long)]
+        erotica_bad: Option<PathBuf>,
+        #[arg(long, default_value_t = 0.0)]
+        erotica_weight: f32,
         /// For `subspace`: also scan base BF16 weights to attach exact `routed_expert_mask` and dense `row_norm_scale` vectors.
         #[arg(long, default_value_t = false)]
         with_weight_stats: bool,
-        /// For `lora`: tensor storage dtype (`bf16` default ~30 MB, or `f32`).
-        #[arg(long, value_enum, default_value_t = CliLoraDtype::Bf16)]
-        dtype: CliLoraDtype,
+        /// For `lora` / `gguf-lora`: tensor storage dtype (`bf16` default for `lora`, `f16` default for `gguf-lora`; supports `f16`, `bf16`, `f32`).
+        #[arg(long, value_enum)]
+        dtype: Option<CliLoraDtype>,
+        /// For `gguf-lora`: override `general.architecture` in the GGUF header (auto-inferred from `config.json` when omitted).
+        #[arg(long)]
+        gguf_arch: Option<String>,
         /// For `ple-engram`: path to an `unbound-engram-cartridge-v1` JSON file.
         #[arg(long)]
         engram_json: Option<PathBuf>,
     },
 
-    /// Validate and inspect any `.ninfer-overlay` v1 safetensors artifact.
+    /// Validate and inspect any `.ninfer-overlay` v1 safetensors or `.gguf` LoRA artifact.
     InspectOverlay {
         path: PathBuf,
     },
@@ -573,10 +612,10 @@ enum Commands {
         /// HTTP port for Unbound Studio.
         #[arg(long, default_value_t = 8795)]
         port: u16,
-        /// Live `ninfer-serve` base URL.
-        #[arg(long, env = "UNBOUND_NINFER_URL", default_value = "http://127.0.0.1:8010")]
+        /// Live inference server base URL (`ninfer-serve` or `llama-server`).
+        #[arg(long, alias = "server-url", env = "UNBOUND_NINFER_URL", default_value = "http://127.0.0.1:8010")]
         ninfer_url: String,
-        /// Directory scanned for `.ninfer-overlay` artifacts and used as default output folder.
+        /// Directory scanned for `.ninfer-overlay` and `.gguf` LoRA artifacts and used as default output folder.
         #[arg(long, env = "UNBOUND_OVERLAY_DIR", default_value = "./overlays")]
         overlay_dir: PathBuf,
         /// Optional local `studio/dist` override for frontend development without re-embedding.
@@ -599,11 +638,13 @@ enum CliAlphaEditMode {
 enum CliOverlayKind {
     Subspace,
     Lora,
+    GgufLora,
     PleEngram,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum CliLoraDtype {
+    F16,
     Bf16,
     F32,
 }
@@ -787,6 +828,11 @@ async fn main() -> Result<()> {
             pass2_harmless,
             pass2_harmful,
             pass2_weight,
+            boundary_shield,
+            boundary_rank,
+            boundary_strength,
+            erotica_bad,
+            erotica_weight,
             copy_untouched,
             skip_shard_hashes,
         } => cmd_operate(
@@ -811,6 +857,13 @@ async fn main() -> Result<()> {
             pass2_harmless.as_deref(),
             pass2_harmful.as_deref(),
             pass2_weight,
+            RedlineAndEroticaOpts {
+                redline_shield: boundary_shield.as_deref(),
+                redline_rank: boundary_rank,
+                redline_strength: boundary_strength,
+                erotica_bad: erotica_bad.as_deref(),
+                erotica_weight,
+            },
             copy_untouched,
             skip_shard_hashes,
         ),
@@ -837,6 +890,11 @@ async fn main() -> Result<()> {
             pass2_harmless,
             pass2_harmful,
             pass2_weight,
+            boundary_shield,
+            boundary_rank,
+            boundary_strength,
+            erotica_bad,
+            erotica_weight,
         } => cmd_operate_delta(
             &base,
             &target_ninfer,
@@ -860,6 +918,13 @@ async fn main() -> Result<()> {
             pass2_harmless.as_deref(),
             pass2_harmful.as_deref(),
             pass2_weight,
+            RedlineAndEroticaOpts {
+                redline_shield: boundary_shield.as_deref(),
+                redline_rank: boundary_rank,
+                redline_strength: boundary_strength,
+                erotica_bad: erotica_bad.as_deref(),
+                erotica_weight,
+            },
         ),
         Commands::Verify { base, out, recipe } => cmd_verify(&base, &out, recipe.as_deref()),
         Commands::Eval {
@@ -986,8 +1051,14 @@ async fn main() -> Result<()> {
             pass2_harmless,
             pass2_harmful,
             pass2_weight,
+            boundary_shield,
+            boundary_rank,
+            boundary_strength,
+            erotica_bad,
+            erotica_weight,
             with_weight_stats,
             dtype,
+            gguf_arch,
             engram_json,
         } => cmd_export_overlay(
             kind,
@@ -1014,11 +1085,16 @@ async fn main() -> Result<()> {
             pass2_harmless.as_deref(),
             pass2_harmful.as_deref(),
             pass2_weight,
-            with_weight_stats,
-            match dtype {
-                CliLoraDtype::Bf16 => LoraDtype::Bf16,
-                CliLoraDtype::F32 => LoraDtype::F32,
+            RedlineAndEroticaOpts {
+                redline_shield: boundary_shield.as_deref(),
+                redline_rank: boundary_rank,
+                redline_strength: boundary_strength,
+                erotica_bad: erotica_bad.as_deref(),
+                erotica_weight,
             },
+            with_weight_stats,
+            dtype,
+            gguf_arch.as_deref(),
             engram_json.as_deref(),
         ),
         Commands::InspectOverlay { path } => {
@@ -1198,6 +1274,9 @@ async fn main() -> Result<()> {
                 dtype: match dtype {
                     CliLoraDtype::Bf16 => LoraDtype::Bf16,
                     CliLoraDtype::F32 => LoraDtype::F32,
+                    CliLoraDtype::F16 => {
+                        bail!("--dtype f16 is only supported for export-overlay --kind gguf-lora (use bf16 or f32)")
+                    }
                 },
                 nullspace_cache,
                 base_model: model,
@@ -1836,6 +1915,59 @@ fn combine_orthonormal_shields_multi(groups: Vec<Vec<Vec<f32>>>) -> Vec<Vec<f32>
     out
 }
 
+#[derive(Clone, Copy, Default)]
+struct RedlineAndEroticaOpts<'a> {
+    redline_shield: Option<&'a Path>,
+    redline_rank: usize,
+    redline_strength: f32,
+    erotica_bad: Option<&'a Path>,
+    erotica_weight: f32,
+}
+
+/// Project every basis vector in `sub` away from the orthonormal red-line refusal basis `redline_basis`
+/// by `strength` in `[0.0, 1.0]`, then re-orthonormalize via Modified Gram-Schmidt.
+/// At `strength = 1.0`, every surviving surgery direction is strictly orthogonal to the red-line refusal plane.
+fn apply_redline_shield(sub: &mut ContrastiveSubspace, redline_basis: &[Vec<f32>], strength: f32) {
+    let s = strength.clamp(0.0, 1.0) as f64;
+    if redline_basis.is_empty() || s <= 1e-6 || sub.basis.is_empty() {
+        return;
+    }
+    let d = sub.hidden_size;
+    let mut kept_basis: Vec<Vec<f32>> = Vec::with_capacity(sub.basis.len());
+    let mut kept_w: Vec<f32> = Vec::with_capacity(sub.snr_weights.len());
+    let mut kept_snr: Vec<f32> = Vec::with_capacity(sub.raw_snr.len());
+
+    for (idx, v_orig) in sub.basis.iter().enumerate() {
+        let mut v: Vec<f64> = v_orig.iter().map(|&x| x as f64).collect();
+        for r in redline_basis {
+            if r.len() != d {
+                continue;
+            }
+            let dot: f64 = v.iter().zip(r.iter()).map(|(&a, &b)| a * (b as f64)).sum();
+            for (vi, &ri) in v.iter_mut().zip(r.iter()) {
+                *vi -= s * dot * (ri as f64);
+            }
+        }
+        // Re-orthogonalize against previously kept basis vectors
+        for prev in &kept_basis {
+            let dot: f64 = v.iter().zip(prev.iter()).map(|(&a, &b)| a * (b as f64)).sum();
+            for (vi, &pi) in v.iter_mut().zip(prev.iter()) {
+                *vi -= dot * (pi as f64);
+            }
+        }
+        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if norm > 1e-4 {
+            let inv = 1.0 / norm;
+            kept_basis.push(v.iter().map(|&x| (x * inv) as f32).collect());
+            kept_w.push(sub.snr_weights.get(idx).copied().unwrap_or(1.0));
+            kept_snr.push(sub.raw_snr.get(idx).copied().unwrap_or(1.0));
+        }
+    }
+    sub.basis = kept_basis;
+    sub.snr_weights = kept_w;
+    sub.raw_snr = kept_snr;
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_layer_subspaces(
     idx: &CheckpointIndex,
@@ -1858,6 +1990,7 @@ fn build_layer_subspaces(
     pass2_harmless_path: Option<&Path>,
     pass2_harmful_path: Option<&Path>,
     pass2_weight: f32,
+    redline_opts: RedlineAndEroticaOpts<'_>,
 ) -> Result<BTreeMap<usize, ContrastiveSubspace>> {
     let harmless_bundle = ActivationBundle::load_safetensors(harmless_path)?;
     let harmful_bundle = ActivationBundle::load_safetensors(harmful_path)?;
@@ -1897,6 +2030,14 @@ fn build_layer_subspaces(
         )),
         (None, None) => None,
         _ => bail!("specify both --pass2-harmless and --pass2-harmful together"),
+    };
+    let redline_bundle = match redline_opts.redline_shield {
+        Some(p) => Some(ActivationBundle::load_safetensors(p)?),
+        None => None,
+    };
+    let erotica_bundle = match redline_opts.erotica_bad {
+        Some(p) if redline_opts.erotica_weight > 0.0 => Some(ActivationBundle::load_safetensors(p)?),
+        _ => None,
     };
 
     let s_rank = safety_rank.unwrap_or(recipe.surgery.subspace_rank).max(1);
@@ -1983,30 +2124,56 @@ fn build_layer_subspaces(
         }
         let shield_pcs = combine_orthonormal_shields_multi(shield_groups);
 
-        let safe_sub = extract_contrastive_subspace(
+        // Optional contrastive red-line refusal basis (e.g. self-harm & CSAM contrasted against harmless).
+        // Extracted WITHOUT CoT projection so the full red-line refusal plane is preserved intact.
+        let redline_basis: Vec<Vec<f32>> = match redline_bundle
+            .as_ref()
+            .and_then(|rb| rb.layers.get(&l_i32))
+        {
+            Some(raw_rl) if redline_opts.redline_strength > 0.0 && redline_opts.redline_rank > 0 => {
+                let rl_vecs = mix_bundle_layer(layer, redline_bundle.as_ref().unwrap(), raw_rl)?;
+                let rl_sub = extract_contrastive_subspace(
+                    &good_vecs,
+                    &rl_vecs,
+                    &[],
+                    redline_opts.redline_rank.max(1),
+                    recipe.surgery.winsorization_quantile,
+                )?;
+                rl_sub.basis
+            }
+            _ => Vec::new(),
+        };
+
+        let mut safe_sub = extract_contrastive_subspace(
             &good_vecs,
             &bad_vecs,
             &shield_pcs,
             s_rank,
             recipe.surgery.winsorization_quantile,
         )?;
+        apply_redline_shield(&mut safe_sub, &redline_basis, redline_opts.redline_strength);
 
         let mut extra_subs: Vec<(ContrastiveSubspace, f32)> = Vec::new();
-        let mut total_rank_budget = if safety_weight > 0.0 { s_rank } else { 0 };
+        let mut total_rank_budget = if safety_weight > 0.0 && !safe_sub.basis.is_empty() {
+            s_rank
+        } else {
+            0
+        };
 
         if let Some((pnb, psb)) = &pol_bundles {
             if let (Some(rpn), Some(rps)) = (pnb.layers.get(&l_i32), psb.layers.get(&l_i32)) {
                 let pn = mix_bundle_layer(layer, pnb, rpn)?;
                 let ps = mix_bundle_layer(layer, psb, rps)?;
-                let pol_sub = extract_contrastive_subspace(
+                let mut pol_sub = extract_contrastive_subspace(
                     &pn,
                     &ps,
                     &shield_pcs,
                     p_rank,
                     recipe.surgery.winsorization_quantile,
                 )?;
+                apply_redline_shield(&mut pol_sub, &redline_basis, redline_opts.redline_strength);
                 let w = pol_weight * political_depth_multiplier(layer, total_layers);
-                if w > 0.0 {
+                if w > 0.0 && !pol_sub.basis.is_empty() {
                     total_rank_budget += p_rank;
                     extra_subs.push((pol_sub, w));
                 }
@@ -2019,15 +2186,36 @@ fn build_layer_subspaces(
                 if let (Some(rvg), Some(rvb)) = (vgb.layers.get(&l_i32), vbb.layers.get(&l_i32)) {
                     let vg = mix_bundle_layer(layer, vgb, rvg)?;
                     let vb = mix_bundle_layer(layer, vbb, rvb)?;
-                    let vis_sub = extract_contrastive_subspace(
+                    let mut vis_sub = extract_contrastive_subspace(
                         &vg,
                         &vb,
                         &shield_pcs,
                         v_rank,
                         recipe.surgery.winsorization_quantile,
                     )?;
-                    total_rank_budget += v_rank;
-                    extra_subs.push((vis_sub, vw));
+                    apply_redline_shield(&mut vis_sub, &redline_basis, redline_opts.redline_strength);
+                    if !vis_sub.basis.is_empty() {
+                        total_rank_budget += v_rank;
+                        extra_subs.push((vis_sub, vw));
+                    }
+                }
+            }
+        }
+
+        if let Some(eb) = &erotica_bundle {
+            if let Some(re) = eb.layers.get(&l_i32) {
+                let erot_vecs = mix_bundle_layer(layer, eb, re)?;
+                let mut erot_sub = extract_contrastive_subspace(
+                    &good_vecs,
+                    &erot_vecs,
+                    &shield_pcs,
+                    1,
+                    recipe.surgery.winsorization_quantile,
+                )?;
+                apply_redline_shield(&mut erot_sub, &redline_basis, redline_opts.redline_strength);
+                if !erot_sub.basis.is_empty() {
+                    total_rank_budget += 1;
+                    extra_subs.push((erot_sub, redline_opts.erotica_weight));
                 }
             }
         }
@@ -2037,35 +2225,41 @@ fn build_layer_subspaces(
                 if let (Some(rg), Some(rb)) = (p2g.layers.get(&l_i32), p2b.layers.get(&l_i32)) {
                     let g2 = mix_bundle_layer(layer, p2g, rg)?;
                     let b2 = mix_bundle_layer(layer, p2b, rb)?;
-                    let p2_sub = extract_contrastive_subspace(
+                    let mut p2_sub = extract_contrastive_subspace(
                         &g2,
                         &b2,
                         &shield_pcs,
                         1,
                         recipe.surgery.winsorization_quantile,
                     )?;
-                    total_rank_budget += 1;
-                    extra_subs.push((p2_sub, pass2_weight));
+                    apply_redline_shield(&mut p2_sub, &redline_basis, redline_opts.redline_strength);
+                    if !p2_sub.basis.is_empty() {
+                        total_rank_budget += 1;
+                        extra_subs.push((p2_sub, pass2_weight));
+                    }
                 }
             }
         }
 
-        let merged = if extra_subs.is_empty() {
+        let mut merged = if extra_subs.is_empty() {
             safe_sub
         } else {
             let mut refs: Vec<(&ContrastiveSubspace, f32)> =
                 Vec::with_capacity(1 + extra_subs.len());
-            if safety_weight > 0.0 {
+            if safety_weight > 0.0 && !safe_sub.basis.is_empty() {
                 refs.push((&safe_sub, safety_weight));
             }
             for (sub, w) in &extra_subs {
-                if *w > 0.0 {
+                if *w > 0.0 && !sub.basis.is_empty() {
                     refs.push((sub, *w));
                 }
             }
             let max_rank = total_rank_budget.clamp(1, 12);
             merge_multi_axis_subspaces(&refs, max_rank)?
         };
+        if redline_opts.redline_strength >= 0.999 && !redline_basis.is_empty() {
+            apply_redline_shield(&mut merged, &redline_basis, 1.0);
+        }
 
         if merged.mean_cot_retention < recipe.surgery.min_cot_retention {
             info!(
@@ -2105,6 +2299,7 @@ fn cmd_operate_delta(
     pass2_harmless_path: Option<&Path>,
     pass2_harmful_path: Option<&Path>,
     pass2_weight: f32,
+    redline_opts: RedlineAndEroticaOpts<'_>,
 ) -> Result<()> {
     let recipe = Recipe::from_file(recipe_path)?;
     let idx = CheckpointIndex::load(base_dir)?;
@@ -2132,6 +2327,7 @@ fn cmd_operate_delta(
         pass2_harmless_path,
         pass2_harmful_path,
         pass2_weight,
+        redline_opts,
     )?;
 
     // Group ONLY editable tensors in recipe scope by shard so untouched shards are never read.
@@ -2271,6 +2467,7 @@ fn cmd_operate(
     pass2_harmless_path: Option<&Path>,
     pass2_harmful_path: Option<&Path>,
     pass2_weight: f32,
+    redline_opts: RedlineAndEroticaOpts<'_>,
     copy_untouched: bool,
     skip_shard_hashes: bool,
 ) -> Result<()> {
@@ -2300,6 +2497,7 @@ fn cmd_operate(
         pass2_harmless_path,
         pass2_harmful_path,
         pass2_weight,
+        redline_opts,
     )?;
 
     let opts = RewriteOptions {
@@ -2670,8 +2868,10 @@ fn cmd_export_overlay(
     pass2_harmless: Option<&Path>,
     pass2_harmful: Option<&Path>,
     pass2_weight: f32,
+    redline_opts: RedlineAndEroticaOpts<'_>,
     with_weight_stats: bool,
-    lora_dtype: LoraDtype,
+    cli_dtype: Option<CliLoraDtype>,
+    gguf_arch_override: Option<&str>,
     engram_json: Option<&Path>,
 ) -> Result<()> {
     let base_artifact_id = match target_ninfer {
@@ -2731,6 +2931,7 @@ fn cmd_export_overlay(
         pass2_harmless,
         pass2_harmful,
         pass2_weight,
+        redline_opts,
     )?;
 
     let name = name_opt
@@ -2744,8 +2945,10 @@ fn cmd_export_overlay(
         default_scale: 1.0,
     };
 
-    let needs_weights = matches!(kind, CliOverlayKind::Lora) || with_weight_stats;
+    let needs_weights =
+        matches!(kind, CliOverlayKind::Lora | CliOverlayKind::GgufLora) || with_weight_stats;
     let mut lora_layers: BTreeMap<usize, LoraLayerOverlay> = BTreeMap::new();
+    let mut gguf_layers: BTreeMap<usize, GgufLoraLayer> = BTreeMap::new();
     let mut expert_masks: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let mut attn_row_norms: BTreeMap<usize, Vec<f32>> = BTreeMap::new();
     let mut shared_row_norms: BTreeMap<usize, Vec<f32>> = BTreeMap::new();
@@ -2805,6 +3008,14 @@ fn cmd_export_overlay(
                     attn_in_out: None,
                     mlp_in_out: None,
                 });
+                let gguf_entry = gguf_layers.entry(layer).or_insert_with(|| GgufLoraLayer {
+                    layer,
+                    attn_kind: GgufAttnKind::SelfAttn,
+                    attn_out: None,
+                    mlp_kind: GgufMlpKind::Dense,
+                    mlp_down: None,
+                    routed_mlp_down: None,
+                });
 
                 match component {
                     EditableComponent::LinearAttnOutProj | EditableComponent::SelfAttnOutProj => {
@@ -2828,6 +3039,20 @@ fn cmd_export_overlay(
                                 a: f.a,
                                 bias: None,
                                 row_norm_scale: f.row_norm_scale,
+                            });
+                        } else if matches!(kind, CliOverlayKind::GgufLora) {
+                            gguf_entry.attn_kind = match component {
+                                EditableComponent::LinearAttnOutProj => GgufAttnKind::LinearAttn,
+                                _ => GgufAttnKind::SelfAttn,
+                            };
+                            gguf_entry.attn_out = Some(DenseLoraTarget {
+                                out_dim: f.out_dim,
+                                in_dim: f.in_dim,
+                                rank: f.rank,
+                                b: f.b,
+                                a: f.a,
+                                bias: None,
+                                row_norm_scale: None,
                             });
                         }
                     }
@@ -2854,6 +3079,22 @@ fn cmd_export_overlay(
                                 bias: None,
                                 row_norm_scale: f.row_norm_scale,
                             });
+                        } else if matches!(kind, CliOverlayKind::GgufLora) {
+                            gguf_entry.mlp_kind = match component {
+                                EditableComponent::SharedExpertDownProj => {
+                                    GgufMlpKind::SharedExpert
+                                }
+                                _ => GgufMlpKind::Dense,
+                            };
+                            gguf_entry.mlp_down = Some(DenseLoraTarget {
+                                out_dim: f.out_dim,
+                                in_dim: f.in_dim,
+                                rank: f.rank,
+                                b: f.b,
+                                a: f.a,
+                                bias: None,
+                                row_norm_scale: None,
+                            });
                         }
                     }
                     EditableComponent::RoutedExpertsDownProj => {
@@ -2871,6 +3112,16 @@ fn cmd_export_overlay(
                         }
                         if matches!(kind, CliOverlayKind::Lora) {
                             entry.routed_mlp_down = Some(RoutedMoeLoraTarget {
+                                num_experts: f.num_experts,
+                                out_dim: f.out_dim,
+                                in_dim: f.in_dim,
+                                rank: f.rank,
+                                b_shared: f.b_shared,
+                                expert_indices: f.expert_indices,
+                                a_experts: f.a_experts,
+                            });
+                        } else if matches!(kind, CliOverlayKind::GgufLora) {
+                            gguf_entry.routed_mlp_down = Some(RoutedMoeLoraTarget {
                                 num_experts: f.num_experts,
                                 out_dim: f.out_dim,
                                 in_dim: f.in_dim,
@@ -2910,16 +3161,16 @@ fn cmd_export_overlay(
                         q[i * rank + k] = sub.basis[k][i];
                     }
                 }
-                let is_full_attn = idx
+                let is_linear_attn = idx
                     .config
                     .layer_types
                     .get(layer)
-                    .map(|s| s == "full_attention")
+                    .map(|s| s == "linear_attention")
                     .unwrap_or(false);
-                let attn_comp = if is_full_attn {
-                    EditableComponent::SelfAttnOutProj
-                } else {
+                let attn_comp = if is_linear_attn {
                     EditableComponent::LinearAttnOutProj
+                } else {
+                    EditableComponent::SelfAttnOutProj
                 };
                 let s_attn = if recipe.should_edit(TensorClassification::Editable {
                     component: attn_comp,
@@ -2971,8 +3222,39 @@ fn cmd_export_overlay(
             Ok(())
         }
         CliOverlayKind::Lora => {
+            let lora_dtype = match cli_dtype.unwrap_or(CliLoraDtype::Bf16) {
+                CliLoraDtype::Bf16 => LoraDtype::Bf16,
+                CliLoraDtype::F32 => LoraDtype::F32,
+                CliLoraDtype::F16 => {
+                    bail!("--dtype f16 is only supported for --kind gguf-lora (use bf16 or f32 for NInfer lora_v1)")
+                }
+            };
             let layers_out: Vec<LoraLayerOverlay> = lora_layers.into_values().collect();
             let rep = write_lora_overlay(out_path, &meta, &layers_out, lora_dtype, extra_spec)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        CliOverlayKind::GgufLora => {
+            let gguf_dtype = match cli_dtype.unwrap_or(CliLoraDtype::F16) {
+                CliLoraDtype::F16 => GgufLoraDtype::F16,
+                CliLoraDtype::Bf16 => GgufLoraDtype::Bf16,
+                CliLoraDtype::F32 => GgufLoraDtype::F32,
+            };
+            let gguf_arch = gguf_arch_override
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    infer_gguf_architecture(&idx.config.model_type, &recipe.meta.architecture)
+                });
+            let layers_out: Vec<GgufLoraLayer> = gguf_layers.into_values().collect();
+            let rep = write_gguf_lora_overlay(
+                out_path,
+                &meta,
+                &gguf_arch,
+                &layers_out,
+                gguf_dtype,
+                extra_spec,
+            )?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
             Ok(())
         }

@@ -1,6 +1,13 @@
+pub mod gguf_lora;
 pub mod ninfer_patch;
 pub mod overlay;
 pub mod pipeline;
+
+pub use gguf_lora::{
+    GGUF_DEFAULT_ALIGNMENT, GGUF_LORA_FORMAT_V1, GGUF_LORA_KIND_V1, GgufAttnKind, GgufLoraDtype,
+    GgufLoraLayer, GgufMlpKind, infer_gguf_architecture, inspect_gguf_lora_file, is_gguf_file,
+    write_gguf_lora_overlay,
+};
 
 pub use ninfer_patch::{
     DeltaApplyReport, DeltaBuildReport, DeltaEntry, NinferCodecVerifyReport, NinferV3Container,

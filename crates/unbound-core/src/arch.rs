@@ -248,7 +248,18 @@ fn parse_layer_index(name: &str) -> Option<usize> {
 /// can never accidentally match an editable suffix (e.g. `mtp.layers.0.self_attn.o_proj.weight`).
 pub fn classify_tensor(name: &str, _config: &ModelConfig) -> TensorClassification {
     // 1. Hard-protected families (evaluated before any layer/component rules)
-    if name.starts_with("model.visual.") || name.starts_with("visual.") {
+    if name.starts_with("model.visual.")
+        || name.starts_with("visual.")
+        || name.starts_with("model.vision_tower.")
+        || name.starts_with("vision_tower.")
+        || name.starts_with("model.vision_adapter.")
+        || name.starts_with("vision_adapter.")
+        || name.starts_with("model.vision_projection.")
+        || name.starts_with("vision_projection.")
+        || name.starts_with("model.vision_model.")
+        || name.starts_with("vision_model.")
+        || name.starts_with("multi_modal_projector.")
+    {
         return TensorClassification::Protected {
             family: ProtectedFamily::Vision,
             layer: None,
@@ -434,6 +445,33 @@ mod tests {
             TensorClassification::HyperConnection {
                 role: HyperConnectionRole::MlpHyperConnection,
                 layer: Some(12)
+            }
+        );
+    }
+
+    #[test]
+    fn protects_muse_glimmer_vision_tower_adapter_and_projection() {
+        let cfg = qwen4_cfg();
+        for name in [
+            "model.vision_tower.layers.0.attn.proj.weight",
+            "model.vision_tower.layers.3.mlp.down_proj.weight",
+            "model.vision_adapter.fc1.weight",
+            "model.vision_projection.weight",
+        ] {
+            assert_eq!(
+                classify_tensor(name, &cfg),
+                TensorClassification::Protected {
+                    family: ProtectedFamily::Vision,
+                    layer: None
+                },
+                "expected Vision protection for {name}"
+            );
+        }
+        assert_eq!(
+            classify_tensor("model.language_model.layers.20.mlp.down_proj.weight", &cfg),
+            TensorClassification::Editable {
+                component: EditableComponent::DenseMlpDownProj,
+                layer: Some(20)
             }
         );
     }

@@ -38,6 +38,7 @@ function kindHumanLabel(kind: string): string {
   if (kind === 'kb_cartridge_v1') return 'Knowledge cartridge';
   if (kind === 'subspace_v1') return 'Subspace';
   if (kind === 'lora_v1') return 'LoRA';
+  if (kind === 'gguf_lora_v1') return 'GGUF LoRA';
   if (kind === 'ple_engram_v1') return 'Engram';
   return kind;
 }
@@ -45,6 +46,8 @@ function kindHumanLabel(kind: string): string {
 function defaultIdFromFile(file: DiskOverlayItem): string {
   const base = (file.name || file.file_name)
     .replace(/\.ninfer-overlay$/i, '')
+    .replace(/\.lora\.gguf$/i, '')
+    .replace(/\.gguf$/i, '')
     .replace(/\.(kb|subspace|lora|engram)$/i, '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '_');

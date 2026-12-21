@@ -786,8 +786,11 @@ pub fn write_kb_cartridge_overlay(
     })
 }
 
-/// Validate and inspect any `.ninfer-overlay` v1 file on disk.
+/// Validate and inspect any `.ninfer-overlay` v1 safetensors or `.gguf` LoRA file on disk.
 pub fn inspect_overlay_file(path: &Path) -> Result<serde_json::Value> {
+    if crate::gguf_lora::is_gguf_file(path) {
+        return crate::gguf_lora::inspect_gguf_lora_file(path);
+    }
     let bytes = std::fs::read(path)?;
     let (_, header_meta) = SafeTensors::read_metadata(&bytes)
         .map_err(|e| io_err(format!("invalid overlay safetensors {}: {e}", path.display())))?;
