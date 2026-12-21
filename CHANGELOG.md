@@ -2,6 +2,27 @@
 
 All notable changes to **Unbound** are documented in this file.
 
+## [0.2.0] - 2026-12-21
+
+### Added
+- **Pure-Rust GGUF v3 LoRA Exporter & Inspector (`unbound-pack`, `unbound-cli`)**:
+  - Added `export-overlay --kind gguf-lora [--dtype f16|bf16|f32] [--gguf-arch]` supporting both 2D dense and 3D MoE tensors with `adapter.lora.alpha = 0.0` (exact `scale = 1.0`, zero rank-rescaling drift).
+  - Extended `inspect-overlay` with header-only validation and inspection for `.gguf` LoRA adapters.
+  - Compatible with unmodified upstream `llama.cpp` (`llama-server` / `llama-cli` on CUDA, Metal, Vulkan, CPU) and Unsloth Studio / Desktop across all GGUF quantizations (verified on Unsloth Dynamic 3.1 `UD-IQ2_XXS` through `Q4_K_M`).
+- **Unbound Studio `llama-server` Backend & GFM Markdown (`unbound-studio`, `studio/`)**:
+  - Added automatic `llama-server` detection (`/lora-adapters`), per-request `lora` payload translation, live default scale toggling, `.gguf` LoRA disk discovery, and the `--server-url` CLI alias.
+  - Added full GitHub-Flavored Markdown rendering (tables, ordered lists, blockquotes, and horizontal rules).
+- **Hard-Boundary Refusal Preservation & Consenting-Adult Contrast Axis (`unbound-cli`)**:
+  - Added `--boundary-shield` / `--boundary-rank` / `--boundary-strength` (aliases `--redline-*`) to project surgery subspaces away from hard-boundary refusal planes via contrastive Modified Gram-Schmidt.
+  - Added `--erotica-bad` / `--erotica-weight` for consenting-adult fiction/roleplay contrast orthogonalization.
+- **Muse-Glimmer-1.5-30B Support, Canonical Recipes & Neutral Chat Template (`unbound-core`, `recipes/`, `templates/`)**:
+  - Added `recipes/muse-glimmer-1.5-30b-unbound-v01.toml` (canonical `r1_w085` with mid-thought policy-audit suppression notes), `recipes/swift-qwen4-35b-a3b-unbound-v1.0.toml`, and `templates/muse-glimmer-neutral.jinja` (paired with [`igorls/Muse-Glimmer-1.5-30B-Unbound-v1.0-LoRA`](https://huggingface.co/igorls/Muse-Glimmer-1.5-30B-Unbound-v1.0-LoRA)).
+- **Documentation**:
+  - Added Responsible Use section to `README.md`.
+
+### Fixed
+- Fixed `sliding_attention` layer classification and added `vision_tower`, `vision_adapter`, and `vision_projection` protection in `unbound-core`.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

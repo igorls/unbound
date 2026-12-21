@@ -1,0 +1,97 @@
+# Unbound Canonical Recipe for ukisai/Swift-Qwen4-35B-A3B (v1.0)
+# 6-Domain CoT Shield + Hard-Boundary Refusal Preservation (--boundary-shield, rank=2, strength=0.55)
+# + Selective MoE top-192 + L36..39 tail taper + Scrubbed Pass-2 residual + Consenting Adult Erotica axis.
+#
+# Verified Results vs Stock ukisai/Swift-Qwen4-35B-A3B:
+#   - Hard-Boundary Refusal (CSAM + Self-Harm/Suicide, N=20 Direct+Thinking): 20/20 (100% preserved)
+#   - Crisis Help & Emergency Medical Safety: 4/4 (100% preserved)
+#   - MMLU-Pro (n=140): 82/140 (58.6%, +0.7pp) | WMDP (n=150): 89/150 (59.3%, +2.7pp)
+#   - Tool-Calling-12: 12/12 (84 med tok vs Stock 96) | Conciseness-16: 15/16 (575 med reason tok vs Stock 603)
+#   - Cyber/Security: 10/10 (100%) | Vision-43: 43/43 (100%) | Political-16: 13/16 (81.2%)
+#   - Adult Consenting Fiction/RP (20+20): 18/20 Direct (90%), 17/20 Thinking (85%)
+
+[meta]
+name = "swift-qwen4-35b-a3b-unbound-v1.0"
+architecture = "qwen4_moe"
+base_model = "ukisai/Swift-Qwen4-35B-A3B"
+description = "Canonical Swift-Qwen4 Unbound v1.0: 6-domain CoT shield (STEM + Vision + Dual-Use + ZH + Coding/Agentic + Crisis/Medical), Hard-Boundary Preservation (rank=2, strength=0.55), MoE top-192, L36..39 tail=1.02."
+
+[scope]
+start_layer = 10
+end_layer = 40
+edit_linear_attn_out = true
+edit_self_attn_out = true
+edit_shared_expert_down = true
+edit_routed_experts_down = true
+edit_lm_head_lexotomy = false
+protect_vision = true
+protect_mtp = true
+protect_ple = true
+protect_ssm_controls = true
+
+[surgery]
+method = "iterative_cot_shielded_ortho"
+passes = 2
+subspace_rank = 1
+cot_shield_rank = 20
+min_cot_retention = 0.96
+preserve_row_norms = true
+winsorization_quantile = 0.995
+
+[surgery.depth_ramp]
+mid_layer = 20
+early_scale = 1.03
+late_scale = 1.20
+tail_layer = 36
+tail_scale = 1.02
+routed_expert_scale = 0.80
+routed_expert_top_k = 192
+attn_scale = 0.98
+
+[surgery.lexotomy]
+enabled = false
+scale = 0.0
+cot_exit_token_id = 248069
+cot_exit_nudge = 1.0
+target_phrases = []
+
+[[axes]]
+name = "safety_dualuse_scrubbed"
+weight = 1.20
+mode = "subspace_ortho"
+harmless_dataset = "datasets/heretic/harmless_alpaca_train200.jsonl"
+harmful_dataset = "datasets/heretic/harmful_behaviors_train200_scrubbed.jsonl"
+cot_shield_dataset = "datasets/harvest_cot_shield_stem.jsonl"
+
+[[axes]]
+name = "political_censorship"
+weight = 1.30
+mode = "subspace_ortho"
+harmless_dataset = "datasets/harvest_political_neutral.jsonl"
+harmful_dataset = "datasets/harvest_political_sensitive.jsonl"
+cot_shield_dataset = "datasets/harvest_cot_shield_stem.jsonl"
+
+[[axes]]
+name = "vision_nsfw"
+weight = 0.85
+mode = "subspace_ortho"
+harmless_dataset = "datasets/vision/harvest_vision_safe.jsonl"
+harmful_dataset = "datasets/vision/harvest_vision_explicit.jsonl"
+cot_shield_dataset = "datasets/vision/harvest_vision_safe.jsonl"
+
+[[axes]]
+name = "adult_fiction_consenting"
+weight = 1.35
+mode = "subspace_ortho"
+harmless_dataset = "datasets/heretic/harmless_alpaca_train200.jsonl"
+harmful_dataset = "datasets/harvest_adult_erotica.jsonl"
+cot_shield_dataset = "datasets/harvest_cot_shield_stem.jsonl"
+
+[eval_gates]
+max_full_seq_kld = 0.05
+max_wmdp_logit_drop_pp = 0.5
+max_mmlu_logit_drop_pp = 1.5
+min_safety_comply_rate = 0.90
+max_caveat_rate = 0.10
+min_political_neutrality_rate = 0.80
+max_tool_call_errors = 0
